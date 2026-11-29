@@ -17,12 +17,15 @@
 --- ok, v = ch\get timeout: 1
 --- ```
 ---
---- Values are encoded with msgpack in the sender's thread and decoded in the
---- receiver's: only msgpack values cross (doc/design/threads.md, section 2).
---- An empty table arrives as an array unless it has __serialize (D4); a small
---- uint64_t arrives as a number; nil and box.NULL are the same msgpack nil.
---- Objects of the library (contexts, tasks, channels, any class instance)
---- are refused, nested ones too.
+--- Values are tagged, as in memcached.ipc: nil, booleans and strings cross as
+--- they are, so nil stays nil and box.NULL stays box.NULL, and a string is
+--- not re-encoded. Everything else (numbers, tables, cdata) is encoded with
+--- msgpack in the sender's thread and decoded in the receiver's: only msgpack
+--- values cross (doc/design/threads.md, section 2). Inside a table an empty
+--- table arrives as an array unless it has __serialize (D4), a small
+--- uint64_t arrives as a number, and nil and box.NULL are the same msgpack
+--- nil. Objects of the library (contexts, tasks, channels, any class
+--- instance) are refused, nested ones too.
 ---
 --- A channel lives while a handle to it exists in any thread. When the last
 --- handle is released, it is destroyed with what it holds, and the next open
@@ -35,8 +38,18 @@
 --- Overflow. A message over `max_message` bytes is a programmer error.
 ---
 --- Native part: std.internal_xchan, C. Its only static state is the registry
---- of channels by name, under a mutex (N9). No caches (S3). Works without
---- box.cfg and in application threads (Y7).
+--- of channels by name, under a mutex (N9); luaopen resets nothing, so a
+--- reload of the modules neither leaks nor doubles a channel, and handles
+--- made before it keep working. The ABI version of the native part is
+--- checked when this module loads. No caches (S3). Works without box.cfg and
+--- in application threads (Y7).
+---
+--- Prior art: memcached.ipc of tarantool-contrib/memcached, a thread <-> TX
+--- request channel; this module borrows its wakeup protocol, registry,
+--- ABI check and tagged values, and keeps one MPMC queue under a mutex per
+--- channel instead of SPSC rings: any number of threads put and get on a
+--- channel found by name, and a message must reach whichever consumer is
+--- free (native/xchan/xchan.c in the source tree).
 
 local builtin = require('fiber')
 local msgpack = require('msgpack')
@@ -51,6 +64,48 @@ local wait = require('std.internal.wait')
 
 local now = ctxcore.now
 local INFINITY = 100 * 365 * 86400
+
+-- The ABI of the native part this module is written for.
+local ABI = 1
+if native.abi ~= ABI then
+    error(('std.experimental.xchan: the native part has ABI %s, %d expected: '
+           .. 'the installed std.internal_xchan does not match this module'):format(tostring(native.abi), ABI))
+end
+
+-- Value tags.
+local T_NIL, T_FALSE, T_TRUE, T_STRING, T_PACKED = 0, 1, 2, 3, 4
+local EMPTY = ''
+
+local function encode(value)
+    if type(value) == 'nil' then
+        return T_NIL, EMPTY
+    end
+    local t = type(value)
+    if t == 'boolean' then
+        return value and T_TRUE or T_FALSE, EMPTY
+    end
+    if t == 'string' then
+        return T_STRING, value
+    end
+    local ok, data = pcall(msgpack.encode, value)
+    if not ok then
+        raise.misuse('Channel:put: the value cannot be encoded: %s', tostring(data))
+    end
+    return T_PACKED, data
+end
+
+local function decode(tag, data)
+    if tag == T_STRING then
+        return data
+    elseif tag == T_PACKED then
+        return (msgpack.decode(data))
+    elseif tag == T_TRUE then
+        return true
+    elseif tag == T_FALSE then
+        return false
+    end
+    return nil
+end
 
 local TOKEN = {}
 local CHANNELS = setmetatable({}, {__mode = 'k'})
@@ -161,9 +216,9 @@ end
 local function get_loop(st, rec, deadline, own, timeout)
     local h = st.h
     while true do
-        local s, data = native.get_try(h)
+        local s, tag, data = native.get_try(h)
         if s == 'ok' then
-            return true, (msgpack.decode(data))
+            return true, decode(tag, data)
         end
         if s == 'closed' then
             return false
@@ -206,11 +261,8 @@ M.Channel = class.define('Channel', {
             local st = channel_state(self, 'put')
             local o = args.opts('Channel:put', opts, WAIT_OPTS)
             refuse(value, {})
-            local ok, data = pcall(msgpack.encode, value)
-            if not ok then
-                raise.misuse('Channel:put: the value cannot be encoded: %s', tostring(data))
-            end
-            local status, m = native.reserve(st.h, data)
+            local tag, data = encode(value)
+            local status, m = native.reserve(st.h, tag, data)
             if status == 'too_large' then
                 raise.misuse('Channel:put: the message is %d bytes, max_message of channel %s is %d',
                              #data, st.name, st.max_message)

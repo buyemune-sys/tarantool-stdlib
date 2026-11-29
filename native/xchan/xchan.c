@@ -14,13 +14,26 @@
  * deliberate exception from Y6; the sections are short and bounded.
  *
  * Notifications (4.1). A channel has two level-triggered signals, fds whose
- * readability is exactly a predicate: "a get can proceed or the channel is
+ * readability follows a predicate: "a get can proceed or the channel is
  * closed" and "a put can proceed or the channel is closed". Only the code
  * that changes a predicate sets or clears its signal, under the channel's
  * mutex. A woken waiter never consumes a signal: it checks the predicate under
- * the mutex and waits again if it lost. After close both signals stay set.
- * The fds are closed only when nothing refers to the channel: waiting
- * operations hold a reference, so no cord is parked on a closed fd.
+ * the mutex and waits again if it lost. A signal is raised only while someone
+ * waits for it, as the armed flag of memcached.ipc: a waiter registers and
+ * checks the predicate again under the mutex before it parks, so a busy
+ * channel costs no system call. After close both signals stay set while
+ * anyone waits. The fds are closed only when nothing refers to the channel:
+ * waiting operations hold a reference, so no cord is parked on a closed fd.
+ *
+ * Prior art: memcached.ipc of tarantool-contrib/memcached (memcached/ipc.c),
+ * a thread <-> TX request channel on SPSC rings. This module borrows its
+ * wakeup on eventfd or a pipe with coio_wait, the armed-style signalling, the
+ * registry that luaopen never resets (hot reload neither leaks nor doubles a
+ * channel), the ABI version the Lua side checks, and the tagged values. It
+ * keeps a mutex and one MPMC queue per channel instead of SPSC rings: any
+ * number of Lua machines put and get on a channel found by name, and a
+ * message must reach whichever consumer is free, not one chosen when it was
+ * put.
  *
  * Lifetime (4.2). refs counts Lua handles and waiting operations, under
  * registry_mu. A handle's __gc does not release it: it defers the release to
@@ -49,6 +62,9 @@
 #include <module.h>
 
 #define XCHAN_API __attribute__((visibility("default")))
+
+/* Bumped when the functions or the messages change (xchan.lua checks). */
+#define XCHAN_ABI 1
 
 #define HANDLE_MT "std.internal.xchan.handle"
 #define DEFERRED_KEY "std.internal.xchan.deferred"
@@ -138,6 +154,8 @@ signal_lower(struct signal *s)
 
 struct msg {
 	struct msg *next;
+	/* The tag of the value, set and read by xchan.lua. */
+	int tag;
 	size_t len;
 	char data[];
 };
@@ -161,7 +179,8 @@ struct chan {
 	size_t bytes;
 	size_t pending;
 	bool closed;
-	int waiters;
+	int get_waiters;
+	int put_waiters;
 	struct signal can_get;
 	struct signal can_put;
 };
@@ -170,18 +189,34 @@ static pthread_mutex_t registry_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct chan *registry;
 static uint64_t next_generation = 1;
 
-/* Under c->mu: make both signals match their predicates. */
+/* Under c->mu. */
+static bool
+chan_can_get(const struct chan *c)
+{
+	return c->count > 0 || c->closed;
+}
+
+static bool
+chan_can_put(const struct chan *c)
+{
+	return c->count < c->size || c->closed;
+}
+
+/*
+ * Under c->mu: a signal is lowered when its predicate is false, raised when
+ * it is true and someone waits for it.
+ */
 static void
 chan_update_signals(struct chan *c)
 {
-	if (c->count > 0 || c->closed)
-		signal_raise(&c->can_get);
-	else
+	if (!chan_can_get(c))
 		signal_lower(&c->can_get);
-	if (c->count < c->size || c->closed)
-		signal_raise(&c->can_put);
-	else
+	else if (c->get_waiters > 0)
+		signal_raise(&c->can_get);
+	if (!chan_can_put(c))
 		signal_lower(&c->can_put);
+	else if (c->put_waiters > 0)
+		signal_raise(&c->can_put);
 }
 
 static void
@@ -415,21 +450,35 @@ chan_get_try(struct chan *c, struct msg **out)
 }
 
 /*
- * Wait until a signal is set, the timeout passes or the fiber is woken.
- * The operation holds a reference, so the fd stays open while it is
- * parked. It does not consume the signal.
+ * Wait until a get (or a put) can proceed, the timeout passes or the fiber
+ * is woken. Registers, then checks the predicate again under the mutex
+ * before it parks: a predicate made true before the registration is seen
+ * here, one made true after it raises the signal. The operation holds a
+ * reference, so the fd stays open while it is parked. It does not consume
+ * the signal.
  */
 static int
 chan_wait(struct chan *c, bool for_get, double timeout)
 {
 	chan_ref(c);
 	pthread_mutex_lock(&c->mu);
-	c->waiters++;
+	if (for_get ? chan_can_get(c) : chan_can_put(c)) {
+		pthread_mutex_unlock(&c->mu);
+		chan_unref(c);
+		return COIO_READ;
+	}
+	if (for_get)
+		c->get_waiters++;
+	else
+		c->put_waiters++;
 	int fd = for_get ? c->can_get.rfd : c->can_put.rfd;
 	pthread_mutex_unlock(&c->mu);
 	int events = coio_wait(fd, COIO_READ, timeout);
 	pthread_mutex_lock(&c->mu);
-	c->waiters--;
+	if (for_get)
+		c->get_waiters--;
+	else
+		c->put_waiters--;
 	pthread_mutex_unlock(&c->mu);
 	chan_unref(c);
 	return events;
@@ -526,13 +575,14 @@ l_open(lua_State *L)
 	return 2;
 }
 
-/* reserve(h, bytes) -> 'ok', message | 'closed' | 'overflow' | 'too_large' */
+/* reserve(h, tag, bytes) -> 'ok', message | 'closed' | 'overflow' | 'too_large' */
 static int
 l_reserve(lua_State *L)
 {
 	struct handle *h = check_handle(L);
+	int tag = (int)luaL_checkinteger(L, 2);
 	size_t len;
-	const char *data = luaL_checklstring(L, 2, &len);
+	const char *data = luaL_checklstring(L, 3, &len);
 	drain_deferred(L);
 	struct chan *c = h->c;
 	if (len > c->max_message) {
@@ -543,6 +593,7 @@ l_reserve(lua_State *L)
 	if (m == NULL)
 		return luaL_error(L, "std.internal.xchan: out of memory");
 	m->next = NULL;
+	m->tag = tag;
 	m->len = len;
 	memcpy(m->data, data, len);
 	enum put_status st = chan_reserve(c, len);
@@ -580,7 +631,7 @@ l_unreserve(lua_State *L)
 	return 0;
 }
 
-/* get_try(h) -> 'ok', bytes | 'empty' | 'closed' */
+/* get_try(h) -> 'ok', tag, bytes | 'empty' | 'closed' */
 static int
 l_get_try(lua_State *L)
 {
@@ -593,9 +644,10 @@ l_get_try(lua_State *L)
 		return 1;
 	}
 	lua_pushstring(L, "ok");
+	lua_pushinteger(L, m->tag);
 	lua_pushlstring(L, m->data, m->len);
 	free(m);
-	return 2;
+	return 3;
 }
 
 /* wait(h, for_get, timeout) -> events */
@@ -640,7 +692,7 @@ l_state(lua_State *L)
 	pthread_mutex_lock(&c->mu);
 	bool closed = c->closed;
 	size_t count = c->count, bytes = c->bytes, pending = c->pending;
-	int waiters = c->waiters;
+	int waiters = c->get_waiters + c->put_waiters;
 	pthread_mutex_unlock(&c->mu);
 	lua_pushboolean(L, closed);
 	lua_pushnumber(L, (lua_Number)count);
@@ -710,6 +762,8 @@ luaopen_std_internal_xchan(lua_State *L)
 	};
 	lua_newtable(L);
 	luaL_register(L, NULL, funcs);
+	lua_pushinteger(L, XCHAN_ABI);
+	lua_setfield(L, -2, "abi");
 	return 1;
 }
 

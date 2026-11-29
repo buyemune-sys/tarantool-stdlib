@@ -53,11 +53,64 @@ g.test_put_get = function()
     t.assert_equals({ch:get()}, {true, false})
     local ok, v = ch:get()
     t.assert_equals(ok, true)
-    t.assert(v == nil, 'nil arrives as box.NULL, which == nil')
+    t.assert_equals(type(v), 'nil', 'nil arrives as nil')
     local ok2, err = ch:get({timeout = 0})
     t.assert_equals(ok2, nil, 'timeout 0 is a non-blocking probe')
     t.assert(errors.is(err, 'TIMEOUT'))
     ch:release()
+end
+
+g.test_tagged_values = function()
+    -- nil, booleans and strings cross as they are; the rest by msgpack.
+    local ch = xchan.open(name(), {size = 16})
+    local big = 18446744073709551615ULL
+    local values = {nil, box.NULL, false, true, '', 'bytes\0with nul', 0, -1.5, 2 ^ 53, big,
+                    {1, nil, 3}, setmetatable({}, {__serialize = 'map'})}
+    local n = 12
+    for i = 1, n do
+        t.assert_equals({ch:put(values[i])}, {true})
+    end
+    local got = {}
+    for i = 1, n do
+        local ok, v = ch:get()
+        t.assert_equals(ok, true)
+        got[i] = v
+    end
+    t.assert_equals(type(got[1]), 'nil')
+    t.assert_equals(type(got[2]), 'cdata', 'box.NULL stays box.NULL')
+    t.assert(got[2] == nil)
+    t.assert_equals(got[3], false)
+    t.assert_equals(got[4], true)
+    t.assert_equals(got[5], '')
+    t.assert_equals(got[6], 'bytes\0with nul')
+    t.assert_equals(got[7], 0)
+    t.assert_equals(got[8], -1.5)
+    t.assert_equals(got[9], 2 ^ 53)
+    t.assert_equals(got[10], big, 'a wide uint64_t stays exact')
+    t.assert_equals(got[11][1], 1)
+    t.assert(got[11][2] == nil)
+    t.assert_equals(got[11][3], 3)
+    t.assert_equals(got[12], {})
+    ch:release()
+end
+
+g.test_reload_keeps_channels = function()
+    -- luaopen resets nothing: a reload of the modules sees the same channel,
+    -- and a handle made before it keeps working.
+    local n = name()
+    local before = xchan.open(n)
+    before:put('across the reload')
+    package.loaded['std.experimental.xchan'] = nil
+    package.loaded['std.internal_xchan'] = nil
+    local reloaded = require('std.experimental.xchan')
+    local after = reloaded.open(n)
+    t.assert_equals(after:generation(), before:generation())
+    t.assert_equals({after:get()}, {true, 'across the reload'})
+    before:put('old handle')
+    t.assert_equals({after:get()}, {true, 'old handle'})
+    before:release()
+    after:release()
+    package.loaded['std.experimental.xchan'] = xchan
 end
 
 g.test_does_not_yield_when_ready = function()
@@ -227,9 +280,9 @@ end
 
 g.test_budget_and_misuse = function()
     local ch = xchan.open(name(), {size = 10, max_message = 10, max_bytes = 20})
-    t.assert_equals({ch:put('123456')}, {true})
-    t.assert_equals({ch:put('123456')}, {true})
-    local ok, err = ch:put('123456')
+    t.assert_equals({ch:put('1234567')}, {true})
+    t.assert_equals({ch:put('1234567')}, {true})
+    local ok, err = ch:put('1234567')
     t.assert_equals(ok, nil)
     t.assert(errors.is(err, 'Overflow'), 'at once, without waiting')
     t.assert_equals(err.max_bytes, 20)
