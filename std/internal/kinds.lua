@@ -45,6 +45,8 @@ M.LIBRARY = {
     -- A Lua error that was not a box.error, made one by errors.pcall (E6).
     -- The name is the one a remote call gives a Lua error.
     LuajitError = {},
+    -- A bug of the library: an internal invariant does not hold (E10).
+    InternalError = {},
 }
 
 --- Payload fields no error may set: box.error's own.

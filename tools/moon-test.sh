@@ -8,6 +8,8 @@ MOONC_MODULE=github.com/tarantool-contrib/go-moonscript/cmd/moonc
 MOONC_VERSION=e27b41872bcf06c62a33a76cfa00b46f60b2f374
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+# luatest writes its servers and logs here, not to /tmp (CONVENTIONS.md, T8).
+export VARDIR="${VARDIR:-$root/_build/var}"
 bin="$root/_build/tools/bin"
 moonc="$bin/moonc-$MOONC_VERSION"
 out="$root/_build/moon-test"

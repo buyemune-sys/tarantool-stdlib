@@ -68,8 +68,8 @@ local INFINITY = 100 * 365 * 86400
 -- The ABI of the native part this module is written for.
 local ABI = 1
 if native.abi ~= ABI then
-    error(('std.experimental.xchan: the native part has ABI %s, %d expected: '
-           .. 'the installed std.internal_xchan does not match this module'):format(tostring(native.abi), ABI))
+    raise.internal('std.experimental.xchan: the native part has ABI %s, %d expected: '
+                   .. 'the installed std.internal_xchan does not match this module', tostring(native.abi), ABI)
 end
 
 -- Value tags.

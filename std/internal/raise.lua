@@ -35,11 +35,17 @@ local function user_level(from)
     end
 end
 
+-- A bug of the library: an internal invariant does not hold (E10). Never
+-- returned, always thrown; the trace points at the library code.
+local function internal(fmt, ...)
+    error(box.error.new({type = 'InternalError', reason = fmt:format(...)}, 2))
+end
+
 -- The fields of box.error.new: the kind, the reason and the payload.
 local function fields(kind, reason, payload)
     local spec = kinds.LIBRARY[kind]
     if spec == nil then
-        error(('std.internal.raise: unknown error kind %q'):format(tostring(kind)), 3)
+        internal('std.internal.raise: unknown error kind %q', tostring(kind))
     end
     local t = {reason = reason}
     if spec.code ~= nil then
@@ -50,7 +56,7 @@ local function fields(kind, reason, payload)
     if payload ~= nil then
         for key, value in pairs(payload) do
             if type(key) ~= 'string' or not key:find('^[a-z][a-z0-9_]*$') or kinds.RESERVED[key] then
-                error(('std.internal.raise: bad payload field %q'):format(tostring(key)), 3)
+                internal('std.internal.raise: bad payload field %q', tostring(key))
             end
             t[key] = value
         end
@@ -59,6 +65,14 @@ local function fields(kind, reason, payload)
 end
 
 local M = {}
+
+--- Throw an InternalError: a bug of the library, an internal invariant that
+--- does not hold (E10). Never for anything a caller did.
+---
+--- Contract: yields: no; throws: misuse; returns: none; fails: none; mutates: none; alloc: O(1)
+---@param fmt string a string.format format of the reason
+---@param ... any the arguments of the format
+M.internal = internal
 
 --- Make an error of a library kind (E4) whose trace points at the user.
 ---

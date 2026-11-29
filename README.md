@@ -20,10 +20,17 @@ installs it into the project. Writing the pin needs a tt v3 newer than
 3.0.0-alpha.2 (built from the v3 branch).
 
 ```sh
-tt test                                  # Lua tests, test/*_test.lua
+tools/test.sh                            # Lua tests, test/*_test.lua
 tools/moon-test.sh                       # MoonScript tests, test/moon/*_test.moon
 tools/bench.sh bench/class_construct.lua # a benchmark, JIT on and off
 ```
+
+luatest writes its servers and logs to `_build/var` (`VARDIR`), not `/tmp`.
+The tests of `std.threads` and `std.experimental.xchan` start their own
+servers with application threads; `STD_TEST_APP_THREADS=0` runs the case
+without thread groups. `std.experimental.xchan` has a native part: building
+it needs a C compiler (`cc`, gcc or clang). CI runs the pinned 3.9, 3.7.2 and
+3.9 without thread groups.
 
 `TT=/path/to/tt` makes the scripts use another tt.
 

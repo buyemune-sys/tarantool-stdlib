@@ -275,3 +275,15 @@ g.test_module_is_strict = function()
     t.assert_equals(err.base_type, 'IllegalParams')
     t.assert_str_contains(err.message, 'module std.errors has no field is_timout')
 end
+
+g.test_internal_error = function()
+    -- A bug of the library is thrown as InternalError (E10), not a string.
+    local ok, err = pcall(raise.new, 'NoSuchKind', 'x')
+    t.assert_not(ok)
+    t.assert(box.error.is(err))
+    t.assert_equals(errors.kind(err), 'InternalError')
+    t.assert_str_contains(err.message, 'unknown error kind "NoSuchKind"')
+    ok, err = pcall(raise.new, 'Cancelled', 'x', {Bad = 1})
+    t.assert_not(ok)
+    t.assert_equals(errors.kind(err), 'InternalError')
+end

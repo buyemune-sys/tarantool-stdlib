@@ -39,6 +39,8 @@ jobs:
             app_threads: 0
     env:
       STD_TEST_APP_THREADS: ${{ matrix.app_threads }}
+      # luatest writes its servers and logs here, not to /tmp (T8).
+      VARDIR: ${{ github.workspace }}/_build/var
     steps:
       - uses: actions/checkout@v7
 
@@ -77,7 +79,7 @@ jobs:
         run: tt binary install tarantool "${{ steps.pin.outputs.tarantool }}"
 
       - name: Lua tests
-        run: tt test
+        run: tools/test.sh
 
       - name: MoonScript tests
         run: tools/moon-test.sh
