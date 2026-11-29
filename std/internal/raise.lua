@@ -1,23 +1,16 @@
---- Raising programmer errors (CONVENTIONS.md: E1, E3, E4, E5).
+--- Making and raising the library's errors (CONVENTIONS.md: E1, E3, E4, E5).
 ---
---- Internal and unstable (S5). A programmer error is thrown as a box.error
---- whose trace points at the nearest surviving frame outside the library,
---- found by walking the stack rather than by a fixed level: tail calls
---- inside the library would make a fixed level wrong. A frame the caller
---- lost to its own tail call cannot be recovered; the nearest one that
---- survived is reported instead.
+--- Internal and unstable (S5). Errors are box.error objects of the kinds in
+--- std/internal/kinds.lua. Their trace points at the nearest surviving frame
+--- outside the library, found by walking the stack rather than by a fixed
+--- level: tail calls inside the library would make a fixed level wrong. A
+--- frame the caller lost to its own tail call cannot be recovered; the
+--- nearest one that survived is reported instead.
+
+local kinds = require('std.internal.kinds')
 
 -- The source prefix of the library's own files: '@<dir>/std/'.
 local ROOT = debug.getinfo(1, 'S').source:match('^(@.*[/\\])internal[/\\]raise%.lua$')
-
--- The error types this module raises. The public registry (E4) will live in
--- std/errors.lua; until then the types are listed here.
-local TYPES = {
-    -- An argument of a wrong type or value, an unknown option.
-    InvalidArgument = true,
-    -- An attempt to extend a class that is declared final (M1a).
-    NotExtensible = true,
-}
 
 local function is_library(source)
     return ROOT ~= nil and source:sub(1, #ROOT) == ROOT
@@ -40,22 +33,60 @@ local function user_level(from)
     end
 end
 
+-- The fields of box.error.new: the kind, the reason and the payload.
+local function fields(kind, reason, payload)
+    local spec = kinds.LIBRARY[kind]
+    if spec == nil then
+        error(('std.internal.raise: unknown error kind %q'):format(tostring(kind)), 3)
+    end
+    local t = {reason = reason}
+    if spec.code ~= nil then
+        t.code = box.error[spec.code]
+    else
+        t.type = kind
+    end
+    if payload ~= nil then
+        for key, value in pairs(payload) do
+            if type(key) ~= 'string' or not key:find('^[a-z][a-z0-9_]*$') or kinds.RESERVED[key] then
+                error(('std.internal.raise: bad payload field %q'):format(tostring(key)), 3)
+            end
+            t[key] = value
+        end
+    end
+    return t
+end
+
 local M = {}
 
---- Throw a programmer error of a registered type.
+--- Make an error of a library kind (E4) whose trace points at the user.
 ---
---- Contract: yields: no; throws: misuse; returns: none; fails: none; mutates: none; alloc: O(1) on the error path
----@param error_type string one of the types listed in TYPES
+--- Contract: yields: no; throws: none; returns: value; fails: none; mutates: none; alloc: O(#payload)
+---@param kind string a kind of kinds.LIBRARY
+---@param reason string the message
+---@param payload? table<string, any> more fields, snake_case, not reserved
+---@return box.error
+function M.new(kind, reason, payload)
+    return box.error.new(fields(kind, reason, payload), user_level(2))
+end
+
+--- Throw an error of a library kind whose trace points at the user.
+---
+--- Contract: yields: no; throws: misuse; returns: none; fails: none; mutates: none; alloc: O(#payload)
+---@param kind string a kind of kinds.LIBRARY
 ---@param fmt string a string.format format of the reason
 ---@param ... any the arguments of the format
-function M.misuse(error_type, fmt, ...)
-    if TYPES[error_type] == nil then
-        error(('std.internal.raise: unknown error type %q'):format(tostring(error_type)), 2)
-    end
-    local reason = fmt:format(...)
-    -- Level 1 of box.error.new is this function; the walk starts at its
-    -- caller, which is always library code.
-    error(box.error.new({type = error_type, reason = reason}, user_level(2)))
+function M.throw(kind, fmt, ...)
+    error(box.error.new(fields(kind, fmt:format(...)), user_level(2)))
+end
+
+--- Throw a programmer error (E1): IllegalParams, as Tarantool's own
+--- modules raise for bad arguments.
+---
+--- Contract: yields: no; throws: misuse; returns: none; fails: none; mutates: none; alloc: O(1)
+---@param fmt string a string.format format of the reason
+---@param ... any the arguments of the format
+function M.misuse(fmt, ...)
+    error(box.error.new(fields('IllegalParams', fmt:format(...)), user_level(2)))
 end
 
 return M

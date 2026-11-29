@@ -108,7 +108,7 @@ g.test_invalid_arguments = function()
     }
     for _, case in ipairs(cases) do
         local err = catch(class.define, case[1], case[2])
-        t.assert_equals(err.type, 'InvalidArgument')
+        t.assert_equals(err.base_type, 'IllegalParams')
         t.assert_str_contains(err.message, case[3])
         assert_points_here(err)
     end
@@ -135,7 +135,7 @@ end
 
 g.test_module_is_strict = function()
     local err = catch(function() return class.defnie end)
-    t.assert_equals(err.type, 'InvalidArgument')
+    t.assert_equals(err.base_type, 'IllegalParams')
     t.assert_str_contains(err.message, 'module std.internal.class has no field defnie')
     assert_points_here(err)
     t.assert_equals(class.__serialize, nil, '__ keys read as nil')

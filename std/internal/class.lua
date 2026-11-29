@@ -61,7 +61,7 @@ local function inherited(parent, child)
 end
 
 local function refuse(parent, child)
-    raise.misuse('NotExtensible', 'class %s is final and cannot be extended by %s',
+    raise.throw('NotExtensible', 'class %s is final and cannot be extended by %s',
                  tostring(rawget(parent, '__name')), tostring(rawget(child, '__name')))
 end
 
@@ -83,44 +83,44 @@ local M = {}
 ---@return table class
 function M.define(name, spec)
     if type(name) ~= 'string' or name == '' then
-        raise.misuse('InvalidArgument', 'class name expected, got %s', type(name))
+        raise.misuse('class name expected, got %s', type(name))
     end
     if spec == nil then
         spec = {}
     elseif type(spec) ~= 'table' then
-        raise.misuse('InvalidArgument', 'class %s: spec table expected, got %s', name, type(spec))
+        raise.misuse('class %s: spec table expected, got %s', name, type(spec))
     end
     for key in pairs(spec) do
         if not SPEC_KEYS[key] then
-            raise.misuse('InvalidArgument', 'class %s: unknown spec field %s', name, tostring(key))
+            raise.misuse('class %s: unknown spec field %s', name, tostring(key))
         end
     end
 
     local parent = spec.parent
     if parent ~= nil and not is_class(parent) then
-        raise.misuse('InvalidArgument', 'class %s: parent is not a class', name)
+        raise.misuse('class %s: parent is not a class', name)
     end
     local final = spec.final
     if final ~= nil and type(final) ~= 'boolean' then
-        raise.misuse('InvalidArgument', 'class %s: final must be a boolean, got %s', name, type(final))
+        raise.misuse('class %s: final must be a boolean, got %s', name, type(final))
     end
     local init = spec.init
     if init ~= nil and type(init) ~= 'function' then
-        raise.misuse('InvalidArgument', 'class %s: init must be a function, got %s', name, type(init))
+        raise.misuse('class %s: init must be a function, got %s', name, type(init))
     end
     local methods = spec.methods
     if methods ~= nil and type(methods) ~= 'table' then
-        raise.misuse('InvalidArgument', 'class %s: methods must be a table, got %s', name, type(methods))
+        raise.misuse('class %s: methods must be a table, got %s', name, type(methods))
     end
 
     local base = {}
     if methods ~= nil then
         for key, value in pairs(methods) do
             if type(key) ~= 'string' then
-                raise.misuse('InvalidArgument', 'class %s: method name must be a string', name)
+                raise.misuse('class %s: method name must be a string', name)
             end
             if key:sub(1, 2) == '__' and not IS_METAMETHOD[key] then
-                raise.misuse('InvalidArgument', 'class %s: %s is not a supported metamethod', name, key)
+                raise.misuse('class %s: %s is not a supported metamethod', name, key)
             end
             base[key] = value
         end

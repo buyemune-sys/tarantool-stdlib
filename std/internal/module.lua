@@ -20,17 +20,17 @@ local M = {}
 ---@return T t
 function M.strict(name, t)
     if type(name) ~= 'string' then
-        raise.misuse('InvalidArgument', 'module name expected, got %s', type(name))
+        raise.misuse('module name expected, got %s', type(name))
     end
     if type(t) ~= 'table' then
-        raise.misuse('InvalidArgument', 'module table expected, got %s', type(t))
+        raise.misuse('module table expected, got %s', type(t))
     end
     return setmetatable(t, {
         __index = function(_, key)
             if type(key) == 'string' and key:sub(1, 2) == '__' then
                 return nil
             end
-            raise.misuse('InvalidArgument', 'module %s has no field %s', name, tostring(key))
+            raise.misuse('module %s has no field %s', name, tostring(key))
         end,
     })
 end
