@@ -111,6 +111,33 @@ g.test_two_waiters_in_two_cords = function(cg)
     t.assert_items_equals({got[1][3], got[2][3]}, {1, 2})
 end
 
+g.test_put_between_check_and_park = function(cg)
+    -- Signals are raised only while someone waits. A put that lands after a
+    -- waiter saw the channel empty but before it registered must still be
+    -- seen: the wait checks again under the mutex before it parks.
+    local r = cg.server:exec(function()
+        local clock = require('clock')
+        local native = require('std.internal_xchan')
+        local threads = require('threads')
+        local h = native.open('window', 4, 1024 * 1024, 16 * 1024 * 1024)
+        local before = native.get_try(h)
+        threads.eval('app', [[
+            require('std.experimental.xchan').open('window', {size = 4}):put('in the window')
+        ]], {}, {target = 1})
+        local start = clock.monotonic()
+        local events = native.wait(h, true, 2)
+        local elapsed = clock.monotonic() - start
+        local s, _, data = native.get_try(h)
+        native.release(h)
+        return {before, events, elapsed, s, data}
+    end)
+    t.assert_equals(r[1], 'empty')
+    t.assert_not_equals(r[2], 0, 'the wait sees the put at once')
+    t.assert(r[3] < 0.5, ('the wait took %.3f s'):format(r[3]))
+    t.assert_equals(r[4], 'ok')
+    t.assert_equals(r[5], 'in the window')
+end
+
 g.test_full_channel_two_puts = function(cg)
     local r = cg.server:exec(function(putter)
         local xchan = require('std.experimental.xchan')
