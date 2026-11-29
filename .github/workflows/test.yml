@@ -17,7 +17,27 @@ env:
 
 jobs:
   test:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The pinned Tarantool, with application threads.
+          - name: pinned
+            tarantool: ''
+            app_threads: 2
+          # The oldest with application threads: the module is still
+          # experimental.threads and a thread cannot be addressed by number.
+          - name: '3.7: experimental.threads'
+            tarantool: 3.7.2
+            app_threads: 2
+          # The module is there, but no group is configured.
+          - name: '3.9: no application threads'
+            tarantool: 3.9.0
+            app_threads: 0
+    env:
+      STD_TEST_APP_THREADS: ${{ matrix.app_threads }}
     steps:
       - uses: actions/checkout@v7
 
@@ -46,6 +66,9 @@ jobs:
           if [ -z "$version" ]; then
             echo "app.manifest.lock pins no Tarantool: run tt package update" >&2
             exit 1
+          fi
+          if [ -n "${{ matrix.tarantool }}" ]; then
+            version="${{ matrix.tarantool }}"
           fi
           echo "tarantool=$version" >> "$GITHUB_OUTPUT"
 
