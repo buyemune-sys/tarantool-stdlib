@@ -1,0 +1,59 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # tt v3 from the v3 branch of tarantool/tt: the alpha.2 release does not
+  # write the runtime pin into app.manifest.lock. Built from source, since
+  # its go.mod replaces modules by local paths and go install cannot take it.
+  TT_REPO: tarantool/tt
+  TT_REF: 57f0307dc37d7ac8e79009896d5f97537b52c301
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out tt
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.TT_REPO }}
+          ref: ${{ env.TT_REF }}
+          path: _build/tt-src
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: _build/tt-src/go.mod
+          cache-dependency-path: _build/tt-src/go.sum
+
+      - name: Build tt
+        run: |
+          mkdir -p _build/tools/bin
+          (cd _build/tt-src && go build -o ../tools/bin/tt ./cli)
+          echo "$PWD/_build/tools/bin" >> "$GITHUB_PATH"
+
+      - name: Check the pinned Tarantool (CONVENTIONS.md, 0.1a)
+        id: pin
+        run: |
+          version=$(sed -n "s/^tarantool_version = '\(.*\)'$/\1/p" app.manifest.lock)
+          if [ -z "$version" ]; then
+            echo "app.manifest.lock pins no Tarantool: run tt package update" >&2
+            exit 1
+          fi
+          echo "tarantool=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Tarantool ${{ steps.pin.outputs.tarantool }}
+        run: tt binary install tarantool "${{ steps.pin.outputs.tarantool }}"
+
+      - name: Lua tests
+        run: tt test
+
+      - name: MoonScript tests
+        run: tools/moon-test.sh
