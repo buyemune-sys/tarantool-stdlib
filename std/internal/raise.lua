@@ -7,6 +7,8 @@
 --- frame the caller lost to its own tail call cannot be recovered; the
 --- nearest one that survived is reported instead.
 
+local ffi = require('ffi')
+
 local kinds = require('std.internal.kinds')
 
 -- The source prefix of the library's own files: '@<dir>/std/'.
@@ -87,6 +89,40 @@ end
 ---@param ... any the arguments of the format
 function M.misuse(fmt, ...)
     error(box.error.new(fields('IllegalParams', fmt:format(...)), user_level(2)))
+end
+
+--- Whether `value` is a box.error, including the `struct error *` that
+--- `err.prev` gives: box.error.is is false for it (Tarantool 3.9: `err.prev`
+--- is a ctype<struct error *>, box.error.is checks for struct error).
+---
+--- Contract: yields: no; throws: none; returns: predicate; fails: none; mutates: none; alloc: none
+function M.is_error(value)
+    if box.error.is(value) then
+        return true
+    end
+    return type(value) == 'cdata' and ffi.istype('struct error *', value) and value ~= nil
+end
+
+--- What a Lua error that is not a box.error becomes (E6, E8): a CustomError
+--- LuajitError without a trace. A string is kept as it is; for any other
+--- value only its Lua type is used, so no __tostring of a caller's value runs
+--- while an error is handled. A box.error is returned as it is.
+---
+--- Contract: yields: no; throws: none; returns: value; fails: none; mutates: none; alloc: O(1)
+function M.from_lua(value)
+    if M.is_error(value) then
+        return value
+    end
+    local reason
+    local t = type(value)
+    if t == 'string' then
+        reason = value
+    elseif t == 'nil' or t == 'boolean' or t == 'number' then
+        reason = tostring(value)
+    else
+        reason = 'a Lua error of type ' .. t
+    end
+    return box.error.new({type = 'LuajitError', reason = reason}, 0)
 end
 
 return M

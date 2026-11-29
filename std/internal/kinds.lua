@@ -31,10 +31,9 @@ M.LIBRARY = {
     IllegalParams = {code = 'ILLEGAL_PARAMS'},
     -- A wait that ran out of time: ClientError TIMEOUT, code 78.
     TIMEOUT = {code = 'TIMEOUT'},
-    -- A child task was cancelled; what its waiter gets (E9).
+    -- A task was cancelled, or a context: what a waiter gets (E9). The
+    -- cancellation of a task has its cause in prev.
     Cancelled = {},
-    -- A task in another fiber raised; the original error is in prev (E8).
-    TaskFailed = {},
     -- A class declared final was extended (M1a).
     NotExtensible = {},
     -- A Lua error that was not a box.error, made one by errors.pcall (E6).

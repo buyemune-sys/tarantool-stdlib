@@ -12,6 +12,9 @@
 --- checks here guarantee is that they do not mistake one field for another:
 ---   * `box.error.is(err, kind)` ignores its second argument and is true for
 ---     any error; `errors.is` checks the kind;
+---   * `box.error.is(err.prev)` is false: `err.prev` is a `struct error *`,
+---     not the reference box.error.is checks for. The functions here take
+---     both, so a chain of prev can be classified link by link;
 ---   * the `type` of a CustomError can be any string, `'ClientError'`
 ---     included, while its base_type stays CustomError; the `name` of a
 ---     ClientError is a payload field and can be set to anything
@@ -45,8 +48,7 @@
 --- |---|---|---|
 --- | IllegalParams | Tarantool's own: a programmer error, a bad argument or option (E1) | per function |
 --- | TIMEOUT | Tarantool's ClientError TIMEOUT: a wait ran out of time | `timeout`, seconds, where known |
---- | Cancelled | CustomError: a child task was cancelled (E9) | |
---- | TaskFailed | CustomError: a task in another fiber raised; the error is in `prev` (E8) | |
+--- | Cancelled | CustomError: a context or a task was cancelled (E9); for a task, the cause (Cancelled or TIMEOUT of its context) is in `prev` | |
 --- | NotExtensible | CustomError: a final class was extended (M1a) | |
 --- | LuajitError | CustomError: a Lua error that was not a box.error (E6) | |
 ---
@@ -57,12 +59,13 @@
 
 local fiber = require('fiber')
 
+local args = require('std.internal.args')
 local kinds = require('std.internal.kinds')
 local module = require('std.internal.module')
 local raise = require('std.internal.raise')
 
 local BUILTIN = kinds.BUILTIN
-local is_error = box.error.is
+local is_error = raise.is_error
 
 local function is_upper(s)
     return s:find('^[A-Z][A-Z0-9_]*$') ~= nil
@@ -94,30 +97,6 @@ local function matches(err, kind)
     return base == kind
 end
 
--- What a Lua error that is not a box.error becomes (E6, E8). A string is
--- kept as it is; for any other value only its Lua type is used, so no
--- __tostring of a caller's value runs while an error is handled.
-local function normalize(value)
-    local reason
-    local t = type(value)
-    if t == 'string' then
-        reason = value
-    elseif t == 'nil' or t == 'boolean' or t == 'number' then
-        reason = tostring(value)
-    else
-        reason = 'a Lua error of type ' .. t
-    end
-    return box.error.new({type = 'LuajitError', reason = reason}, 0)
-end
-
-local function is_callable(value)
-    if type(value) == 'function' then
-        return true
-    end
-    local mt = debug.getmetatable(value)
-    return type(mt) == 'table' and rawget(mt, '__call') ~= nil
-end
-
 local function settle(ok, ...)
     -- E9: if the current fiber is cancelled, the cancellation goes on,
     -- whatever fn did: raised something else, or caught the cancellation
@@ -126,11 +105,7 @@ local function settle(ok, ...)
     if ok then
         return true, ...
     end
-    local err = ...
-    if not is_error(err) then
-        err = normalize(err)
-    end
-    return false, err
+    return false, raise.from_lua((...))
 end
 
 local M = {}
@@ -240,7 +215,7 @@ end
 ---@return boolean ok
 ---@return any ...
 function M.pcall(fn, ...)
-    if not is_callable(fn) then
+    if not args.is_callable(fn) then
         raise.misuse('function expected, got %s', type(fn))
     end
     return settle(pcall(fn, ...))

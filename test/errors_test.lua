@@ -150,6 +150,23 @@ g.test_luajit_error_union = function()
     end
 end
 
+g.test_prev_links = function()
+    local outer = box.error.new({type = 'Outer', reason = 'outer'})
+    local inner = box.error.new({code = box.error.TIMEOUT, reason = 'inner'})
+    outer:set_prev(inner)
+    -- box.error.is(outer.prev) is false in Tarantool 3.9; errors.* take it.
+    t.assert_not(box.error.is(outer.prev))
+    t.assert(errors.is(outer.prev, 'TIMEOUT'))
+    t.assert_equals(errors.kind(outer.prev), 'TIMEOUT')
+    t.assert(errors.is_timeout(outer.prev))
+    t.assert_equals(errors.kind(round_trip(outer).prev), 'TIMEOUT')
+    local ok, thrown = pcall(errors.must, nil, outer.prev)
+    t.assert_not(ok, 'a prev link is a failure for must')
+    t.assert_equals(thrown.message, 'inner')
+    local _, got = errors.pcall(error, outer.prev)
+    t.assert_equals(errors.kind(got), 'TIMEOUT', 'not normalized to LuajitError')
+end
+
 g.test_is_arguments = function()
     t.assert_not(errors.is('a string', 'ClientError'))
     t.assert_not(errors.is(nil, 'ClientError'))
