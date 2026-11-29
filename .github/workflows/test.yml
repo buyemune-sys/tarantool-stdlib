@@ -19,16 +19,16 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check out tt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ env.TT_REPO }}
           ref: ${{ env.TT_REF }}
           path: _build/tt-src
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: _build/tt-src/go.mod
           cache-dependency-path: _build/tt-src/go.sum
