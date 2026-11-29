@@ -12,6 +12,28 @@ first, then Rust.
 Status: design. There is no code yet; the rules every module will follow are in
 [CONVENTIONS.md](CONVENTIONS.md) (in Russian).
 
+## Development
+
+The project is a tt v3 package (`app.manifest.toml`). The Tarantool it runs
+on is pinned in `app.manifest.lock`; `tt binary install tarantool 3.9.0`
+installs it into the project. Writing the pin needs a tt v3 newer than
+3.0.0-alpha.2 (built from the v3 branch).
+
+```sh
+tt test                                  # Lua tests, test/*_test.lua
+tools/moon-test.sh                       # MoonScript tests, test/moon/*_test.moon
+tools/bench.sh bench/class_construct.lua # a benchmark, JIT on and off
+```
+
+`TT=/path/to/tt` makes the scripts use another tt.
+
+Development dependencies, none of which goes into the package:
+
+| Dependency | Why |
+|---|---|
+| luatest (and checks, which it requires) | the test runner |
+| moonc of go-moonscript, pinned commit, needs Go | compiles the MoonScript tests (`tools/moon-test.sh`) |
+
 ## License
 
 BSD-2-Clause, see [LICENSE](LICENSE).

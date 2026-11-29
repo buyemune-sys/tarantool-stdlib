@@ -1,0 +1,21 @@
+lock_version = '0.1'
+manifest_version = '0.1'
+generated_by = 'tt 3.0.0-alpha.2'
+manifest_hash = 'toml1-sha256:d28c4fb0451a4e7a6d44634984ac3325b3d4ece19ea941ebc3c5038713f3c678'
+tarantool_version = '3.9.0'
+tt_version = '3.0.0-alpha.2'
+
+[lock]
+[lock.products]
+[lock.products.default]
+dependencies = []
+
+[[lock.dev_dependencies]]
+name = 'checks'
+version = '3.4.1-1'
+source = 'registry'
+
+[[lock.dev_dependencies]]
+name = 'luatest'
+version = '1.4.5-1'
+source = 'registry'

@@ -1,0 +1,22 @@
+manifest_version = "0.1"
+
+[package]
+name = "std"
+description = "Alternative standard library for Tarantool 3.x, for Lua and MoonScript"
+
+# The minimal 3.x is decided with the first module that uses box
+# (CONVENTIONS.md, 0.1); until then CI runs on the pinned 3.9.
+[platform]
+tarantool = ">=3.0.0,<4.0.0"
+tt = ">=3.0.0"
+
+# Runtime dependencies on rocks are not wanted (CONVENTIONS.md, 0.3).
+[dependencies]
+
+# Each one is discussed and listed in README.md with its reason.
+[dev_dependencies]
+luatest = "*"
+
+# The Lua modules: std/x.lua is require('std.x').
+[components.std]
+path = "std"

@@ -1,0 +1,4 @@
+.rocks/
+.tarantool/
+.env/
+_build/
