@@ -4,45 +4,46 @@
 local t = require('luatest')
 local fio = require('fio')
 local popen = require('popen')
-local server = require('luatest.server')
+
+local helper = require('test.helpers.app_threads')
 
 local g = t.group('xchan_threads')
 
-local root = fio.abspath('.')
-local env = {
-    LUA_PATH = root .. '/.rocks/share/tarantool/?.lua;' .. root .. '/.rocks/share/tarantool/?/init.lua;;',
-    LUA_CPATH = root .. '/.rocks/lib/tarantool/?.so;;',
-}
-
-local function workdir(name)
-    local dir = fio.pathjoin(root, '_build', 'var', name)
-    fio.rmtree(dir)
-    fio.mktree(dir)
-    return dir
-end
+local env = helper.env()
 
 g.before_all(function(cg)
-    cg.server = server:new({
-        alias = 'xchan',
-        workdir = workdir('xchan_threads'),
-        box_cfg = {app_threads = 2},
-        env = env,
-    })
-    cg.server:start()
-    cg.server:exec(function()
+    t.skip_if(not helper.has_threads(), 'no application threads before Tarantool 3.7')
+    cg.server, cg.dir = helper.start({alias = 'xchan', app_threads = 2})
+    cg.server:exec(function(builtin_expr)
         local fiber = require('fiber')
         local native = require('std.internal_xchan')
-        local threads = require('threads')
-        -- Run a chunk in a background fiber of an application thread.
-        threads.eval('app', [[
-            local fiber = require('fiber')
-            require('threads').export('spawn', function(code, ...)
-                fiber.create(assert(loadstring(code)), ...)
-                return true
-            end)
-        ]])
+        local threads = assert(loadstring('return ' .. builtin_expr))()
+        -- Run a chunk in application thread `thread` and return its results.
+        -- The eval goes to every thread and the others skip it: a numeric
+        -- target of threads.eval appeared in 3.8.
+        local EVAL_IN = [[
+            local thread, code = ...
+            local th = ]] .. builtin_expr .. [[
+
+            if th.info().thread_id ~= thread then
+                return false
+            end
+            return true, {assert(loadstring(code))(select(3, ...))}
+        ]]
+        rawset(_G, 'eval_in', function(thread, code, ...)
+            for _, r in ipairs(threads.eval('app', EVAL_IN, {thread, code, ...})) do
+                if r[1] == true then
+                    return r[2]
+                end
+            end
+            error('no application thread ' .. tostring(thread))
+        end)
+        -- Run a chunk in a background fiber of application thread `thread`.
         rawset(_G, 'spawn_in', function(thread, code, ...)
-            threads.call('app', 'spawn', {code, ...}, {target = thread})
+            _G.eval_in(thread, [[
+                local code = ...
+                require('fiber').create(assert(loadstring(code)), select(2, ...))
+            ]], code, ...)
         end)
         -- Wait until `n` operations are parked on channel `name`.
         rawset(_G, 'wait_parked', function(name, size, n)
@@ -57,11 +58,11 @@ g.before_all(function(cg)
             end
             native.release(h)
         end)
-    end)
+    end, {helper.BUILTIN})
 end)
 
 g.after_all(function(cg)
-    cg.server:drop()
+    helper.stop(cg.server, cg.dir)
 end)
 
 -- The chunk every thread runs: get once and report what came.
@@ -73,7 +74,7 @@ local GETTER = [[
     local res = xchan.open(name .. '_res', {size = 16})
     local ok, v = ch:get({timeout = 5})
     res:put({ok == nil and box.NULL or ok, ok == nil and errors.kind(v) or v,
-             require('threads').info().thread_id})
+             (package.loaded['threads'] or require('experimental.threads')).info().thread_id})
 ]]
 
 local PUTTER = [[
@@ -82,7 +83,7 @@ local PUTTER = [[
     local errors = require('std.errors')
     local ch = xchan.open(name, {size = size})
     local res = xchan.open(name .. '_res', {size = 16})
-    local id = require('threads').info().thread_id
+    local id = (package.loaded['threads'] or require('experimental.threads')).info().thread_id
     local ok, err = ch:put('t' .. id, {timeout = 5})
     res:put({ok == nil and box.NULL or ok, ok == nil and errors.kind(err) or box.NULL, id})
 ]]
@@ -118,12 +119,11 @@ g.test_put_between_check_and_park = function(cg)
     local r = cg.server:exec(function()
         local clock = require('clock')
         local native = require('std.internal_xchan')
-        local threads = require('threads')
         local h = native.open('window', 4, 1024 * 1024, 16 * 1024 * 1024)
         local before = native.get_try(h)
-        threads.eval('app', [[
+        _G.eval_in(1, [[
             require('std.experimental.xchan').open('window', {size = 4}):put('in the window')
-        ]], {}, {target = 1})
+        ]])
         local start = clock.monotonic()
         local events = native.wait(h, true, 2)
         local elapsed = clock.monotonic() - start
@@ -200,8 +200,7 @@ end
 
 g.test_context_deadline_in_a_thread = function(cg)
     local r = cg.server:exec(function()
-        local threads = require('threads')
-        return threads.eval('app', [[
+        return _G.eval_in(1, [[
             local context = require('std.context')
             local errors = require('std.errors')
             local xchan = require('std.experimental.xchan')
@@ -209,23 +208,22 @@ g.test_context_deadline_in_a_thread = function(cg)
             local ctx = context.with_timeout(context.background(), 0.05)
             local ok, err = ch:get({ctx = ctx})
             return ok == nil, errors.kind(err)
-        ]], {}, {target = 1})
+        ]])
     end)
-    t.assert_equals(r, {{true, 'TIMEOUT'}})
+    t.assert_equals(r, {true, 'TIMEOUT'})
 end
 
 g.test_reopen_and_late_close_across_cords = function(cg)
     local r = cg.server:exec(function()
-        local threads = require('threads')
         local xchan = require('std.experimental.xchan')
-        threads.eval('app', [[
+        _G.eval_in(1, [[
             rawset(_G, 'old_gen', require('std.experimental.xchan').open('gen'))
-        ]], {}, {target = 1})
+        ]])
         local mine = xchan.open('gen')
         local old_generation = mine:generation()
         mine:close()
         local new = xchan.open('gen')
-        threads.eval('app', [[ _G.old_gen:close() ]], {}, {target = 1})
+        _G.eval_in(1, [[ _G.old_gen:close() ]])
         new:put('n')
         return {old_generation, new:generation(), new:is_closed(), {new:get({timeout = 1})}}
     end)
@@ -236,17 +234,16 @@ end
 
 g.test_gc_in_a_thread_does_not_close = function(cg)
     local r = cg.server:exec(function()
-        local threads = require('threads')
         local xchan = require('std.experimental.xchan')
         local ch = xchan.open('gcx')
         ch:put('stays')
-        threads.eval('app', [[
+        _G.eval_in(2, [[
             local h = require('std.experimental.xchan').open('gcx')
             h = nil
             collectgarbage('collect')
             collectgarbage('collect')
             require('std.internal_xchan').drain()
-        ]], {}, {target = 2})
+        ]])
         return {ch:is_closed(), {ch:get({timeout = 1})}}
     end)
     t.assert_equals(r, {false, {true, 'stays'}})
@@ -327,14 +324,14 @@ end
 
 g.test_shutdown_with_parked_waiters = function()
     -- A separate process under an external watchdog: os.exit with gets
-    -- parked in TX and in both application threads must not hang.
-    local dir = workdir('xchan_shutdown')
+    -- parked in TX and in both application threads must not hang. It runs
+    -- from a config, as the server does (thread groups on 3.7 and 3.8).
+    local dir = helper.fresh_dir('xchan_shutdown')
     local script = fio.pathjoin(dir, 'shutdown.lua')
     local f = fio.open(script, {'O_CREAT', 'O_WRONLY', 'O_TRUNC'}, tonumber('644', 8))
     f:write(([[
-        box.cfg{app_threads = 2, work_dir = %q, log = %q}
         local fiber = require('fiber')
-        local threads = require('threads')
+        local threads = %s
         local xchan = require('std.experimental.xchan')
         local ch = xchan.open('down')
         fiber.create(function() ch:get({timeout = 100}) end)
@@ -345,15 +342,18 @@ g.test_shutdown_with_parked_waiters = function()
         ]=])
         fiber.sleep(0.1)
         print('parked')
+        io.stdout:flush()
         os.exit(0)
-    ]]):format(dir, fio.pathjoin(dir, 'shutdown.log')))
+    ]]):format(helper.BUILTIN))
     f:close()
+    local config = helper.write_config(dir, 'down', 2, script)
     local penv = {}
     for k, v in pairs(env) do
         penv[k] = v
     end
     penv.PATH = os.getenv('PATH')
-    local p = popen.new({arg[-1], script}, {stdout = popen.opts.PIPE, env = penv})
+    local p = popen.new({arg[-1], '--name', 'down', '--config', config},
+                        {stdout = popen.opts.PIPE, env = penv, cwd = dir})
     local ok, out = pcall(p.read, p, {timeout = 15})
     local status = p:wait({timeout = 15})
     if status == nil or status.state ~= 'exited' then
@@ -362,6 +362,7 @@ g.test_shutdown_with_parked_waiters = function()
         t.fail('the process did not exit: ' .. tostring(out))
     end
     p:close()
+    fio.rmtree(dir)
     t.assert(ok)
     t.assert_str_contains(out, 'parked')
     t.assert_equals(status.exit_code, 0)

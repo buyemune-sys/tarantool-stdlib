@@ -5,103 +5,21 @@
 -- server has (2 by default, 0 for the case without groups). Assertions run
 -- inside the server: nil versus box.NULL does not survive the way back.
 
-local fio = require('fio')
 local t = require('luatest')
-local server = require('luatest.server')
+
+local helper = require('test.helpers.app_threads')
 
 local g = t.group('threads')
 
-local ROOT = fio.abspath(fio.dirname(debug.sourcefile and debug.sourcefile() or arg[0]) .. '/..')
-local APP_THREADS = tonumber(os.getenv('STD_TEST_APP_THREADS') or '2')
-
-local function lua_path()
-    local share = ROOT .. '/.rocks/share/tarantool'
-    return table.concat({
-        share .. '/?.lua', share .. '/?/init.lua',
-        ROOT .. '/test/threads/?.lua', '',
-    }, ';') .. ';'
-end
-
-local function has_threads()
-    return package.loaded['threads'] ~= nil or pcall(require, 'experimental.threads')
-end
-
--- The server runs from a config file: on 3.7 and 3.8 thread groups come
--- only from threads.groups of the config, box.cfg{app_threads} does not make
--- them.
-local function write_config(dir)
-    local yaml = require('yaml')
-    local sock = fio.pathjoin(dir, 'threads.sock')
-    local cfg = {
-        credentials = {users = {admin = {password = 'secret'}}},
-        iproto = {listen = {{uri = 'unix/:' .. sock}}},
-        groups = {g = {replicasets = {r = {instances = {threads = {}}}}}},
-        -- Fresh data every run: a snapshot left by another Tarantool version
-        -- would be recovered otherwise. The working directory stays luatest's.
-        snapshot = {dir = fio.pathjoin(dir, 'data')},
-        wal = {dir = fio.pathjoin(dir, 'data')},
-        vinyl = {dir = fio.pathjoin(dir, 'data')},
-        console = {socket = fio.pathjoin(dir, 'console.sock')},
-        process = {pid_file = fio.pathjoin(dir, 'threads.pid')},
-    }
-    if APP_THREADS > 0 then
-        cfg.threads = {groups = {{name = 'app', size = APP_THREADS}}}
-    end
-    local path = fio.pathjoin(dir, 'config.yaml')
-    local fh = assert(fio.open(path, {'O_CREAT', 'O_WRONLY', 'O_TRUNC'}, tonumber('644', 8)))
-    fh:write(yaml.encode(cfg))
-    fh:close()
-    return path, 'unix/:' .. sock
-end
-
--- Tarantool 3.9 sometimes never finishes starting an instance with
--- application threads from a config: TX blocks in a read of a unix socket
--- (/proc/<pid>/task/<tx>/wchan is unix_stream_data_wait) with both app
--- threads idle, and does not even take SIGTERM. Not this library's code:
--- it happens before anything is loaded. So the server is started with a
--- bounded wait, killed and started again if it hangs.
-local READY = "return require('config'):info().status == 'ready' or " ..
-    "require('config'):info().status == 'check_warnings'"
-
-local function start_server(cg)
-    local clock = require('clock')
-    local fiber = require('fiber')
-    local log = require('luatest.log')
-    for attempt = 1, 3 do
-        local dir = fio.pathjoin(server.vardir, ('thr-%08x'):format(math.random(0, 0x7fffffff)))
-        fio.mktree(dir)
-        local config_file, uri = write_config(dir)
-        local s = server:new({
-            alias = 'threads',
-            config_file = config_file,
-            net_box_uri = uri,
-            net_box_credentials = {user = 'admin', password = 'secret'},
-            env = {LUA_PATH = lua_path()},
-        })
-        s:start({wait_until_ready = false})
-        local deadline = clock.time() + 20
-        while clock.time() < deadline do
-            local ok, ready = pcall(function()
-                s:connect_net_box()
-                return s.net_box:eval(READY)
-            end)
-            if ok and ready then
-                cg.dir = dir
-                return s
-            end
-            fiber.sleep(0.1)
-        end
-        log.warn('threads server did not start (attempt %d), killing it', attempt)
-        s.process:kill('KILL')
-        fiber.sleep(0.2)
-        fio.rmtree(dir)
-    end
-    error('the threads server did not start in three attempts')
-end
+local APP_THREADS = helper.APP_THREADS
 
 g.before_all(function(cg)
-    t.skip_if(not has_threads(), 'no application threads before Tarantool 3.7')
-    cg.server = start_server(cg)
+    t.skip_if(not helper.has_threads(), 'no application threads before Tarantool 3.7')
+    cg.server, cg.dir = helper.start({
+        alias = 'threads',
+        app_threads = APP_THREADS,
+        lua_dirs = {helper.ROOT .. '/test/threads'},
+    })
     cg.server:exec(function(app_threads)
         local builtin = package.loaded['threads'] or require('experimental.threads')
         local sync = require('std.sync')
@@ -130,12 +48,7 @@ g.before_all(function(cg)
 end)
 
 g.after_all(function(cg)
-    if cg.server ~= nil then
-        cg.server:drop()
-    end
-    if cg.dir ~= nil then
-        fio.rmtree(cg.dir)
-    end
+    helper.stop(cg.server, cg.dir)
 end)
 
 local function skip_without_app(cg)
