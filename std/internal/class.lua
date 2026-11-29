@@ -68,6 +68,10 @@ end
 local function empty_init()
 end
 
+-- The bases of the classes built here: their instances are the library's
+-- objects. Weak keys: a class nobody holds goes away.
+local LIBRARY_BASES = setmetatable({}, {__mode = 'k'})
+
 local M = {}
 
 --- Build a class.
@@ -164,6 +168,7 @@ function M.define(name, spec)
         end,
     })
     base.__class = class
+    LIBRARY_BASES[base] = true
     rawset(class, '__inherited', final and refuse or inherited)
 
     if parent ~= nil then
@@ -182,6 +187,17 @@ end
 ---@return boolean
 function M.is_class(value)
     return is_class(value)
+end
+
+--- Whether `value` is an object of a class built here: the library's own
+--- objects (contexts, tasks, events, ...), which do not cross threads.
+---
+--- Contract: yields: no; throws: none; returns: predicate; fails: none; mutates: none; alloc: none
+---@param value any
+---@return boolean
+function M.is_library_object(value)
+    local mt = debug.getmetatable(value)
+    return mt ~= nil and LIBRARY_BASES[mt] == true
 end
 
 return module.strict('std.internal.class', M)

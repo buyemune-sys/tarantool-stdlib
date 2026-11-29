@@ -50,6 +50,7 @@
 --- | TIMEOUT | Tarantool's ClientError TIMEOUT: a wait ran out of time | `timeout`, seconds, where known |
 --- | Cancelled | CustomError: a context or a task was cancelled (E9); for a task, the cause (Cancelled or TIMEOUT of its context) is in `prev` | |
 --- | NotExtensible | CustomError: a final class was extended (M1a) | |
+--- | Overloaded | CustomError: a limit of in-flight work was reached, the work was not started (std.threads) | |
 --- | LuajitError | CustomError: a Lua error that was not a box.error (E6) | |
 ---
 --- Payload fields are snake_case and never box.error's own: type, code,

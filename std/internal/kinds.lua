@@ -36,6 +36,8 @@ M.LIBRARY = {
     Cancelled = {},
     -- A class declared final was extended (M1a).
     NotExtensible = {},
+    -- A limit of in-flight work was reached: the call was not made.
+    Overloaded = {},
     -- A Lua error that was not a box.error, made one by errors.pcall (E6).
     -- The name is the one a remote call gives a Lua error.
     LuajitError = {},
