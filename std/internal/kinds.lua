@@ -38,6 +38,10 @@ M.LIBRARY = {
     NotExtensible = {},
     -- A limit of in-flight work was reached: the call was not made.
     Overloaded = {},
+    -- A put to a closed channel (std.experimental.xchan).
+    Closed = {},
+    -- A put over the byte budget of a channel (std.experimental.xchan).
+    Overflow = {},
     -- A Lua error that was not a box.error, made one by errors.pcall (E6).
     -- The name is the one a remote call gives a Lua error.
     LuajitError = {},

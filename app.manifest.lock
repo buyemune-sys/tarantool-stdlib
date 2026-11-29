@@ -1,7 +1,7 @@
 lock_version = '0.1'
 manifest_version = '0.1'
 generated_by = 'tt 3.0.0-alpha.2'
-manifest_hash = 'toml1-sha256:d28c4fb0451a4e7a6d44634984ac3325b3d4ece19ea941ebc3c5038713f3c678'
+manifest_hash = 'toml1-sha256:c51d1bd5859371946f5e6ba036f193187ac781c2e216aecbcbbefa585afb5d01'
 tarantool_version = '3.9.0'
 tt_version = '3.0.0-alpha.2'
 
