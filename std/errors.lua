@@ -51,6 +51,8 @@
 --- | Cancelled | CustomError: a context or a task was cancelled (E9); for a task, the cause (Cancelled or TIMEOUT of its context) is in `prev` | |
 --- | NotExtensible | CustomError: a final class was extended (M1a) | |
 --- | LuajitError | CustomError: a Lua error that was not a box.error (E6) | |
+--- | Closed | CustomError: a put to a closed channel (std.experimental.xchan) | `channel`, its name |
+--- | Overflow | CustomError: a put over the byte budget of a channel (std.experimental.xchan) | `channel`, `max_bytes` |
 ---
 --- Payload fields are snake_case and never box.error's own: type, code,
 --- message, reason, trace, prev, base_type, custom_type, name, errno.

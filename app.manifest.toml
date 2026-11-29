@@ -20,3 +20,18 @@ luatest = "*"
 # The Lua modules: std/x.lua is require('std.x').
 [components.std]
 path = "std"
+
+# The native part of std.experimental.xchan: require('std.internal_xchan').
+[components.xchan]
+path = "native/xchan"
+namespace = "std"
+
+[components.xchan.build]
+backend = "lua-c"
+module = "internal_xchan"
+sources = ["xchan.c"]
+cflags = ["-std=gnu99", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden"]
+ldflags = []
+
+[components.xchan.build.platforms.linux]
+libraries = ["pthread"]
